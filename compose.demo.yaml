@@ -1,0 +1,78 @@
+# Standalone stack. Do not merge with the private M5 Compose file.
+name: opspilot-demo
+x-demo: &demo
+  OPSPILOT_MODE: synthetic-demo
+  OPSPILOT_DATABASE_NAME: opspilot_demo
+  OPSPILOT_DATA_DIR: /synthetic-demo
+services:
+  postgres:
+    build: {context: ., target: demo-postgres}
+    environment:
+      POSTGRES_USER: opspilot
+      POSTGRES_DB: opspilot_demo
+      POSTGRES_PASSWORD: ${DEMO_POSTGRES_PASSWORD:?Set a unique database owner password}
+    volumes: [demo-db:/var/lib/postgresql]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U opspilot -d opspilot_demo]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  database-init:
+    build: {context: ., target: api}
+    environment:
+      <<: *demo
+      POSTGRES_PASSWORD: ${DEMO_POSTGRES_PASSWORD:?Set a unique database owner password}
+      OPSPILOT_MIGRATE_PASSWORD: ${DEMO_MIGRATE_PASSWORD:?Set a unique migration password}
+      OPSPILOT_API_PASSWORD: ${DEMO_API_PASSWORD:?Set a unique API password}
+      OPSPILOT_WORKER_PASSWORD: ${DEMO_WORKER_PASSWORD:?Set a unique worker password}
+    depends_on:
+      postgres: {condition: service_healthy}
+    command: [python, -m, deploy.db_roles, bootstrap]
+  migrate:
+    build: {context: ., target: api}
+    environment:
+      <<: *demo
+      OPSPILOT_DATABASE_USER: opspilot_migrate
+      OPSPILOT_DATABASE_PASSWORD: ${DEMO_MIGRATE_PASSWORD:?Set a unique migration password}
+    depends_on:
+      database-init: {condition: service_completed_successfully}
+    command: [sh, -ec, "alembic upgrade head && alembic check && python -m deploy.db_roles grant"]
+  demo-seed:
+    build: {context: ., target: jobs}
+    environment:
+      <<: *demo
+      OPSPILOT_DATABASE_USER: opspilot_worker
+      OPSPILOT_DATABASE_PASSWORD: ${DEMO_WORKER_PASSWORD:?Set a unique worker password}
+      OPENBLAS_NUM_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+    volumes: [demo-data:/synthetic-demo]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    command: [python, -m, jobs.demo]
+  api:
+    build: {context: ., target: api}
+    environment:
+      <<: *demo
+      OPSPILOT_DATABASE_USER: opspilot_api
+      OPSPILOT_DATABASE_PASSWORD: ${DEMO_API_PASSWORD:?Set a unique API password}
+      OPSPILOT_ORIGIN: ${DEMO_ORIGIN:-http://127.0.0.1:8182}
+      OPSPILOT_ALLOW_PUBLIC_DEMO: ${DEMO_ALLOW_PUBLIC:-0}
+    volumes: [demo-data:/synthetic-demo:ro]
+    depends_on:
+      demo-seed: {condition: service_completed_successfully}
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  web:
+    build: {context: ., target: web}
+    ports: ["127.0.0.1:${DEMO_HTTP_PORT:-8182}:8080"]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      api: {condition: service_healthy}
+volumes:
+  demo-db:
+  demo-data:

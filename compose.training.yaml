@@ -1,0 +1,6 @@
+services:
+  jobs:
+    profiles: [jobs, training]
+    build:
+      context: .
+      target: advanced

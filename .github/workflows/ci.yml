@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+        env:
+          POSTGRES_USER: opspilot
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: opspilot_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U opspilot -d opspilot_test"
+          --health-interval 5s --health-timeout 4s --health-retries 15
+    env:
+      DATABASE_URL: postgresql+psycopg://opspilot:ci-only@127.0.0.1:5432/opspilot_test
+      TEST_DATABASE_URL: postgresql+psycopg://opspilot:ci-only@127.0.0.1:5432/opspilot_test
+      OPSPILOT_ORIGIN: http://127.0.0.1:5173
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install backend, CPU jobs, and test dependencies
+        run: |
+          pip install --no-deps --index-url https://download.pytorch.org/whl/cpu 'torch==2.15.0'
+          pip install -r backend/requirements-dev.txt -r jobs/requirements-advanced.txt -r deploy/requirements-check.txt
+      - name: Verify dependency graph and publication paths
+        run: |
+          python -m pip check
+          python -m deploy.check_publication
+      - name: Python lint and type checks
+        run: |
+          ruff check backend jobs deploy --select E4,E7,E9,F
+          mypy --follow-imports=silent --check-untyped-defs backend/inventory.py backend/multi_period.py jobs/profiles.py
+      - name: Migrate and test
+        run: |
+          alembic upgrade head
+          alembic check
+          python -m pytest
+      - run: npm ci --prefix frontend
+      - run: npm audit --omit=dev --audit-level=high --prefix frontend
+      - run: npm run lint --prefix frontend
+      - run: npm run typecheck --prefix frontend
+      - run: npm run build --prefix frontend
+      - run: npm exec --prefix frontend -- playwright install --with-deps chromium
+      - name: Create isolated synthetic databases
+        run: |
+          python - <<'PY'
+          import os
+          import psycopg
+          from psycopg import sql
+          url = os.environ["DATABASE_URL"].replace("postgresql+psycopg://", "postgresql://", 1)
+          with psycopg.connect(url, autocommit=True) as connection:
+              for database in ("opspilot_browser", "opspilot_demo"):
+                  connection.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
+          PY
+      - name: Verify independent demo seed and replay
+        run: |
+          export DATABASE_URL="${DATABASE_URL%/*}/opspilot_demo"
+          export OPSPILOT_DATA_DIR="$RUNNER_TEMP/synthetic-demo"
+          alembic upgrade head
+          dataset_id=$(python -m jobs.synthetic)
+          test "$dataset_id" = "$(python -m jobs.synthetic)"
+      - name: Seed synthetic browser fixtures and run Playwright
+        run: |
+          export DATABASE_URL="${DATABASE_URL%/*}/opspilot_browser"
+          export TEST_DATABASE_URL="$DATABASE_URL"
+          export OPSPILOT_DATA_DIR="$RUNNER_TEMP/opspilot"
+          alembic upgrade head
+          python -m backend.tests.seed_browser
+          uvicorn backend.main:app --host 127.0.0.1 --port 8000 >"$RUNNER_TEMP/opspilot-api.log" 2>&1 &
+          npm run dev --prefix frontend >"$RUNNER_TEMP/opspilot-vite.log" 2>&1 &
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:5173/api/v1/ready; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:5173/api/v1/ready
+          npm run test:e2e --prefix frontend
+      - name: Build Docker application images
+        run: |
+          docker compose --profile jobs build api web jobs
+          docker compose -f compose.yaml -f compose.training.yaml --profile jobs build jobs
+      - name: Verify local Docker privileges
+        run: |
+          docker compose up -d --wait
+          docker compose exec -T api python -m deploy.check_db_roles
+      - name: Build and verify standalone synthetic demo
+        run: |
+          umask 077
+          for name in POSTGRES MIGRATE API WORKER; do
+            printf 'DEMO_%s_PASSWORD=%s\n' "$name" "$(openssl rand -hex 24)"
+          done > "$RUNNER_TEMP/demo.env"
+          docker compose --env-file "$RUNNER_TEMP/demo.env" -f compose.demo.yaml up -d --build --wait
+          docker compose --env-file "$RUNNER_TEMP/demo.env" -f compose.demo.yaml exec -T api python -m deploy.check_db_roles
+          curl -fsS http://127.0.0.1:8182/api/v1/ready
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8182/metrics)" = 404
+          password=$(openssl rand -hex 24)
+          for role in analyst manager; do
+            printf '%s\n%s\n' "$password" "$password" | docker compose --env-file "$RUNNER_TEMP/demo.env" -f compose.demo.yaml run -T --rm --no-deps migrate python -m backend.manage "$role@example.invalid" "$role"
+          done
+          OPSPILOT_DEMO_E2E_PASSWORD="$password" OPSPILOT_E2E_URL=http://127.0.0.1:8182 npm run test:e2e --prefix frontend -- tests/demo.spec.ts
+      - name: Scan release images with Trivy
+        run: |
+          DEMO_TLS_HOST=localhost docker compose --env-file "$RUNNER_TEMP/demo.env" -f compose.demo.yaml -f compose.demo.https.yaml build edge
+          sh deploy/scan_release.sh opspilot-demo-api opspilot-demo-web opspilot-demo-demo-seed opspilot-demo-postgres opspilot-demo-edge
