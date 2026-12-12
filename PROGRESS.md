@@ -41,3 +41,13 @@ details and measurements. This file is suitable for the code repository.
 - Verified 27 PostgreSQL-backed tests, 12 Playwright tests, the Vite build
   and an independent synthetic replay from an isolated source export.
   Keep further work limited to release blockers and hosted CI verification.
+
+## Portfolio and learning handoff
+
+- Reorganized the README and engineering guides. Kept application source,
+  release gates, and the tagged checkpoint intact.
+- Captured the independent demo and a one-off advanced synthetic run with
+  Playwright. Published its measured results, all eight views, operational
+  tooling, dark mode, and an animated forecast-to-approval walkthrough.
+- Verified fresh Compose readiness and database grants, the standalone
+  Playwright workflow, the Vite build, and 27 PostgreSQL-backed tests.

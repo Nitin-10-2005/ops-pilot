@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="72" viewBox="0 0 280 72" role="img" aria-labelledby="title">
+  <title id="title">OpsPilot</title>
+  <rect x="1" y="1" width="278" height="70" rx="16" fill="#17152b" stroke="#39334f"/>
+  <rect x="17" y="16" width="40" height="40" rx="11" fill="#6042bf"/>
+  <path d="M24 37h6l4-9 5 17 5-10h6" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="72" y="49" font-family="system-ui, sans-serif" font-size="34" font-weight="650" fill="#fff">OpsPilot</text>
+</svg>

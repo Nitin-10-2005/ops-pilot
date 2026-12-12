@@ -1,189 +1,113 @@
-# OpsPilot 2.2
+# OpsPilot
 
-OpsPilot is an AI-powered demand forecasting and inventory decision intelligence platform. The backend is a FastAPI modular monolith and the frontend uses React, TypeScript, and Vite. Offline ML training and batch forecasting run separately from the API.
+<img src="docs/assets/wordmark.svg" alt="OpsPilot wordmark" width="230">
 
-## Start with the independent demo
+**Demand forecasting that leads to reviewable replenishment decisions.**
 
-Use the [synthetic demo quick start](deploy/README.md#standalone-synthetic-demo).
-It generates its own sales history, builds a forecast, and supports scenarios,
-recommendations and approvals through a separate local stack. Public
-deployment remains blocked while the release scan is open.
+[![Hosted CI](https://github.com/Nitin-10-2005/opspilot/actions/workflows/ci.yml/badge.svg?branch=v2.2.0-rc.1)](https://github.com/Nitin-10-2005/opspilot/actions/runs/48783778369)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB)
+![React and TypeScript](https://img.shields.io/badge/React-TypeScript-3178C6)
 
-- [Architecture and PostgreSQL schema](docs/ARCHITECTURE.md)
-- [API contracts](docs/API.md)
-- [Experiment methodology and evidence locations](docs/EXPERIMENTS.md)
-- [Release verification and open findings](RELEASE_AUDIT.md)
-- [Post-release learning guide](LEARNING_GUIDE.md)
+[Local demo](#quick-start) · [Screenshot gallery](docs/SHOWCASE.md) · [Engineering docs](docs/INDEX.md) · [Release evidence](RELEASE_AUDIT.md)
 
-![Command Center with independently generated synthetic demo data](docs/screenshots/synthetic-command-center.png)
+> **Private release candidate · `v2.2.0-rc.1`.** Functional checks passed. The strict container scan failed, so public deployment remains blocked.
 
-See the [synthetic Forecast Intelligence screenshot](docs/screenshots/synthetic-forecast.png)
-and the [release verification record](RELEASE_AUDIT.md) for the security gate
-and the checks required before deployment.
+## From forecast to approved decision
 
-## Local setup
+A demand estimate alone leaves a planner to answer what to order, when it arrives, and how much the decision costs if the forecast is wrong. OpsPilot brings those steps into one workspace. It connects origin-dated forecasts to comparable replenishment policies and stores the evidence a manager used to approve or reject an order recommendation.
 
-Use Python 3.12 and Node.js 20.19+ on the 20.x line or 22.12+.
+1. **Inspect demand.** Compare observed sales, 28-day forecasts, historical errors and uncertainty where calibrated bounds exist.
+2. **Evaluate replenishment.** Compare timed orders and alternatives using the same lead times, stock, service assumptions and daily holding and backorder costs. Inventory Intelligence compares policy combinations under a purchasing cap.
+3. **Submit and review.** The analyst saves a scenario and submits a recommendation. A manager reviews its original forecast, assumptions and costs. PostgreSQL records the decision and its audit event together.
 
-```sh
-python3.12 --version
-node --version
-npm --version
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r backend/requirements-dev.txt
-npm ci --prefix frontend
+![Operations Command Center with a pending synthetic recommendation and historical model comparison](docs/assets/screenshots/command-center.jpg)
+
+| Forecast and uncertainty | Scenario and cost comparison |
+| --- | --- |
+| ![Observed sales, 28-day forecast and nominal prediction interval](docs/assets/screenshots/forecast-intelligence.jpg) | ![Scenario form and policy cost comparison](docs/assets/screenshots/scenario-laboratory.jpg) |
+| **Approval evidence** | **Model diagnostics** |
+| ![Manager review with saved inventory assumptions](docs/assets/screenshots/approval-center.jpg) | ![Model Observatory with rolling validation and historical metrics](docs/assets/screenshots/model-observatory.jpg) |
+
+[All eight views, dark mode, Grafana and MLflow](docs/SHOWCASE.md)
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Browser["React workspace"] --> Web["Nginx or local Vite /api proxy"]
+  Web --> API["FastAPI modular monolith"]
+  API --> PG[("PostgreSQL serving state")]
+  API --> PQ[("Verified Parquet observations")]
+  Data["Local M5 or independent demo data"] --> Jobs["Offline ingest, train and publish"]
+  Jobs --> PQ
+  Jobs --> PG
+  Jobs --> MLflow["Local MLflow tracking and registry"]
+  API --> Prom["Prometheus"]
+  Prom --> Graf["Grafana"]
 ```
 
-The development requirements include offline jobs and pytest. An API-only
-environment can install `backend/requirements.txt` instead. On Linux, install
-PyTorch with `pip install --no-deps --index-url https://download.pytorch.org/whl/cpu torch==2.15.0`
-before the development requirements. `constraints.txt` pins the resolved Python
-packages. The Apple Silicon LightGBM wheel needs an
-available OpenMP runtime. PyTorch runs in a separate
-CPU worker to keep the two wheels' OpenMP runtimes out of the same process.
+The API serves published forecasts and handles transactional decisions. CPU-bound fitting, backtests and forecast publication run separately. The offline pipeline verifies inputs, builds a dated Parquet snapshot and scores origin-limited forecasts on chronological windows. It then refits on available observations and publishes a checksum-verified batch. MLflow records experiment evidence. PostgreSQL records activation and rollback decisions. Prometheus and Grafana observe the local application and pipeline. [System and database design](docs/ARCHITECTURE.md) · [ML pipeline](docs/ML_PIPELINE.md) · [MLOps](docs/MLOPS.md)
 
-## Start development
+### Measured model comparison
 
-From the repository root, run the API and frontend in separate terminals.
+The table uses an independent advanced showcase run on **16 generated item–store series, 6,720 observations and a 28-day horizon**. All methods scored the same 448 historical reporting targets. Selection used mean MAE from three earlier windows. Coverage reports the observed hit rate of a nominal 80% interval.
 
-```sh
-.venv/bin/python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
-```
+| Model | Selection MAE | Historical MAE | Historical WAPE | Interval coverage |
+| --- | ---: | ---: | ---: | ---: |
+| Seasonal naive | 1.818 | 1.801 | 57.68% | 87.50% |
+| TSB | **1.460** | **1.448** | **46.38%** | 83.26% |
+| LightGBM Poisson | 1.476 | 1.472 | 47.13% | 83.93% |
+| XGBoost Poisson | 1.480 | 1.466 | 46.95% | 84.82% |
+| PyTorch GRU | 3.113 | 3.062 | 98.05% | 83.71% |
 
-```sh
-npm run dev --prefix frontend
-```
+This small synthetic comparison supports inspecting the workflow. The GRU struggled at the smoke budget. Sparse sales and reused historical windows limit interpretation. The default demo uses the three baseline models and publishes 1,344 forecasts. The gallery adds the one-off advanced run to show intervals and MLflow. [Benchmark dates, baseline, metrics and limitations](docs/EXPERIMENTS.md)
 
-Open [OpsPilot](http://127.0.0.1:5173). The sign-in page checks
-`GET /api/v1/health` through Vite. Set up PostgreSQL, publish an M5 run,
-and provision the two roles to use the workspace.
+### Engineering stack
 
-## Verify
+| Domain | Tools |
+| --- | --- |
+| UI and API | React, TypeScript, Vite, ECharts, FastAPI and Pydantic |
+| Storage and processing | PostgreSQL, SQLAlchemy, Alembic, Pandas, DuckDB and Parquet |
+| Forecasting and tracking | Seasonal naive, TSB, LightGBM, XGBoost, PyTorch, Optuna and MLflow |
+| Testing and operations | pytest, Playwright, Docker Compose, GitHub Actions, Trivy, Prometheus and Grafana |
 
-```sh
-.venv/bin/python -m pytest
-npm run build --prefix frontend
-curl -fsS http://127.0.0.1:8000/api/v1/health
-curl -fsS http://127.0.0.1:5173/api/v1/health
-```
+## Quick start
 
-Both HTTP checks should return `{"status":"ok"}` while the development servers are running. If serving the production build, route same-origin `/api` requests to FastAPI.
-
-## PostgreSQL and the M5 pipeline
-
-Set `DATABASE_URL` to your PostgreSQL connection using the `postgresql+psycopg`
-scheme. See `.env.example` for the variable names. Export the values in the
-shell that starts the API and jobs. Create an empty OpsPilot database and run
-`.venv/bin/alembic upgrade head`. `GET /api/v1/ready` checks database access
-and the expected migration revision. API liveness is independent of PostgreSQL.
-
-Download `sales_train_evaluation.csv`, `calendar.csv`, and `sell_prices.csv`
-from the [University of Nicosia M5 publication](https://doi.org/10.5281/zenodo.10203108)
-into `data/raw/`. The ingest job checks the published file hashes. Keep raw
-data, curated Parquet, and model bundles outside Git.
+Use Docker Compose and OpenSSL from the repository root. The demo creates its own data and uses loopback. Choose the analyst and manager passwords when prompted.
 
 ```sh
-.venv/bin/python -m jobs.ingest --store CA_1 --items 64
-.venv/bin/python -m jobs.train DATASET_ID
-.venv/bin/python -m jobs.publish RUN_ID
+umask 077
+config="$HOME/.opspilot-demo.env"
+if [ ! -e "$config" ]; then
+  for role in POSTGRES MIGRATE API WORKER; do
+    printf 'DEMO_%s_PASSWORD=%s\n' "$role" "$(openssl rand -hex 24)"
+  done > "$config"
+fi
+docker compose --env-file "$config" -f compose.demo.yaml up -d --build --wait
+docker compose --env-file "$config" -f compose.demo.yaml run --rm --no-deps migrate python -m backend.manage analyst@example.invalid analyst
+docker compose --env-file "$config" -f compose.demo.yaml run --rm --no-deps migrate python -m backend.manage manager@example.invalid manager
+curl -fsS http://127.0.0.1:8182/api/v1/ready
 ```
 
-Ingest prints the dataset ID and training prints the run ID. Jobs use
-`OPSPILOT_DATA_DIR` (default `data`) for snapshots and artifacts. Back up
-that storage alongside PostgreSQL. PostgreSQL holds series metadata,
-comparisons, and forecast points. The initial sampling rule uses item IDs
-independently of future observed sales. The forecast models use historical
-unit sales. Calendar events and prices are retained in Parquet and excluded
-from forecasting features until their availability at forecast time can be
-established.
+Open [OpsPilot locally](http://127.0.0.1:8182) and sign in. Start in Forecast Intelligence, simulate a recommendation as analyst, then review it as manager. The [runbook](docs/DEPLOYMENT.md) covers seed replay, custom ports, monitoring and recovery.
 
-All methods forecast 28 days from one origin without seeing actuals within that
-horizon. Selection uses mean MAE across four chronological validation windows.
-The final 28 observed days are an evaluation holdout. After evaluation, all
-methods are refit using all observed dates to forecast the following 28 days.
-Metrics describe the selected item-store subset and use MAE, RMSE and WAPE.
-WAPE is undefined when the observed total is zero. Observed Walmart sales can
-understate unconstrained demand. Inventory inputs are explicitly simulated.
-The explorer marks a complete all-zero forecast and reports missing or
-unverifiable data as an error. New runs include holdout metrics for each
-product and day ahead. The scenario and approval screens show the historical
-forecast dates. M5 and its derived artifacts remain private pending documented use and redistribution rights. The independent synthetic release follows a separate security gate.
+## Verification and boundaries
 
-## Accounts and inventory
+- **Release functional checks passed.** Local coverage was 27 PostgreSQL-backed pytest tests and 12 Playwright tests. Hosted coverage was 27 pytest tests and eight Playwright tests, plus frontend and Docker builds. The private M5 browser cases run locally.
+- **Hosted CI remains red at the security gate.** Trivy found 47 high findings each in the API and synthetic seed images, and one in the HTTPS edge. No critical findings were reported in the scanned release images. Public production and capacity remain unverified. [Hosted release check](https://github.com/Nitin-10-2005/opspilot/actions/runs/48783778369)
+- **Data and results are bounded.** OpsPilot’s original historical runs use Walmart M5 sales. Sales can understate unconstrained demand, forecasting diagnostics are historical, and inventory outcomes are simulations. No actual operational savings or live forecast performance is claimed.
 
-Provision separate users with the management command. It prompts for passwords.
+The original M5 dataset is credited to the M5 Forecasting Competition and the University of Nicosia publication. Its redistribution rights for this project remain unverified. M5 files and derived artifacts stay in permitted local storage. No source-code license has been added to the repository. [Dataset publication](https://doi.org/10.5281/zenodo.10203108) · [Security policy](SECURITY.md)
 
-```sh
-.venv/bin/python -m backend.manage analyst@example.com analyst
-.venv/bin/python -m backend.manage manager@example.com manager
+## Repository map
+
+```text
+backend/     FastAPI application, domain logic, Alembic and pytest
+frontend/    React workspace, Vite and Playwright
+jobs/        Ingestion, forecasting, evaluation and registry
+deploy/      Proxy, database grants, monitoring and image scan config
+docs/        Engineering guides, screenshots and demo
+.github/     Hosted CI workflow
 ```
 
-Both roles can view the dashboard, explore forecasts, and simulate scenarios.
-Analysts submit and view their own recommendations. Managers can approve or
-reject pending recommendations and review audit history. Submission retries
-reuse one request ID. Competing decisions serialize in PostgreSQL, with the
-state change and audit entry in one transaction.
-
-The scenario lab compares no new order, a period-end order-up-to target, and a
-time-phased order that covers projected deficits between its arrival and the
-end of the protection period. All three use the same forecast, pack rules,
-and scheduled inbound delivery. Orders arrive at the start of the day after
-the specified lead days. Shortages carry forward as backorders. Holding and
-backorder costs multiply daily ending units by the corresponding daily cost
-in the input currency. Safety stock uses the input forecast error estimate
-and assumes independent daily errors. A zero error estimate turns safety stock
-off. Saved scenarios preserve their assumptions and results separately from
-recommendations submitted for approval.
-
-## Browser and container verification
-
-Use a separate PostgreSQL database named `opspilot_browser` for Playwright.
-Export its connection as `TEST_DATABASE_URL` and `DATABASE_URL`, set
-`OPSPILOT_DATA_DIR` to a test directory, run the migrations, then run
-`.venv/bin/python -m backend.tests.seed_browser`. This seeds explicitly
-synthetic QA data. The `--accounts-only` option adds test users to an isolated
-copy of a real M5 database without changing its forecasts. Never seed QA
-accounts into a deployed database.
-
-```sh
-OPSPILOT_BROWSER_CHANNEL=chrome npm run test:e2e --prefix frontend
-docker compose up -d --build --wait
-curl -fsS http://127.0.0.1:8080/api/v1/ready
-```
-
-Playwright expects the development servers to be running. Omit
-`OPSPILOT_BROWSER_CHANNEL` to use the Playwright-managed Chromium browser.
-See [the deployment runbook](deploy/README.md) for Docker job commands, cloud
-configuration, and deployment verification.
-
-## OpsPilot 2.0 experiments
-
-The original `jobs.ingest` and `jobs.train` commands reproduce the existing
-64-series baseline. Use the following separate pipeline for advanced profiles.
-
-```sh
-.venv/bin/python -m pip install -r jobs/requirements-advanced.txt
-.venv/bin/alembic upgrade head
-.venv/bin/python -m jobs.ingest --profile expanded
-.venv/bin/python -m jobs.advanced train DATASET_ID --profile expanded --trials 3
-.venv/bin/python -m jobs.advanced publish RUN_ID
-MLFLOW_ENABLE_TELEMETRY=false .venv/bin/python -m jobs.registry register RUN_ID
-MLFLOW_ENABLE_TELEMETRY=false .venv/bin/python -m jobs.registry promote RUN_ID
-```
-
-Use `smoke` first on a new host. Promotion operates on validation windows.
-`jobs.registry rollback RUN_ID` accepts a previously activated run in the
-same dataset. All registry files, model artifacts, and screenshots of M5
-experiments belong in ignored private storage. The nominal interval and
-historical evaluation scores describe an experiment, with no live service
-claim.
-
-The Scenario Laboratory supports repeated orders and disruption settings.
-Inventory Intelligence compares policy combinations under a purchasing cap.
-Forecast Intelligence provides interactive intervals and CSV export from the
-authorized forecast view. The Model Observatory and Data Quality Center
-display saved run diagnostics. System Administration is manager-only.
-
-See [the learning guide](LEARNING_GUIDE.md) for the full pipeline and
-[the deployment runbook](deploy/README.md) for optional profiles and the
-external-release gate.
+[Documentation index](docs/INDEX.md) · [API](docs/API.md) · [Database](docs/DATABASE.md) · [Inventory engine](docs/INVENTORY_ENGINE.md) · [Learning guide](LEARNING_GUIDE.md) · [Release audit](RELEASE_AUDIT.md)

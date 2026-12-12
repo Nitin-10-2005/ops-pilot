@@ -4,7 +4,7 @@ This reference follows the implemented system from dataset to decision. The repo
 
 ## 1. Run the system and map its boundaries
 
-- Start with `README.md`, `compose.yaml`, and `deploy/README.md`. The web proxy serves the React app and same-origin API. PostgreSQL stores serving state. The offline jobs own ingestion, training, tracking, and batch publication.
+- Start with `README.md`, `compose.yaml`, and `docs/DEPLOYMENT.md`. The web proxy serves the React app and same-origin API. PostgreSQL stores serving state. The offline jobs own ingestion, training, tracking, and batch publication.
 - Read `backend/main.py`, `backend/db.py`, and `deploy/db_roles.py`. Bootstrap, migration, API, and worker identities have different privileges. Follow `backend/security.py` for session cookies, exact origin validation, login limits, and role dependencies.
 - Follow `frontend/src/features/operations/Workspace.tsx` from hash navigation to the shared run, store, category, product, and model filters. `frontend/src/api.ts` controls errors, deadlines, and session expiration.
 
@@ -140,7 +140,7 @@ dependence and two calibration folds limit coverage claims.
 
 ## 9. Verify the operational boundaries
 
-Trace [the schema](docs/ARCHITECTURE.md) and [the API contracts](docs/API.md).
+Trace [the schema](docs/DATABASE.md) and [the API contracts](docs/API.md).
 Compare SQLAlchemy models with the Alembic history. `deploy/db_roles.py`
 separates bootstrap, migration, request and worker roles. The worker can
 insert new runs/points and activation events, without changing an old
@@ -165,7 +165,7 @@ orders bootstrap, migrations and seeding. The synthetic API checks its
 expected data before serving. Prometheus polls normalized route and
 database metrics. Grafana presents the metrics and timestamps. An
 increase in historical drift is not a live error event. Check the
-[runbook](deploy/README.md) for restore, readiness and exact release
+[runbook](docs/DEPLOYMENT.md) for restore, readiness and exact release
 commands. The CI gates test code and scan images without publishing data
 or deploying the application.
 
@@ -176,3 +176,40 @@ stored forecast. Then compare `deploy/check_publication.py` with
 `deploy/scan_release.sh`. The first checks which paths may reach Git.
 The second fails the build on high or critical findings in assembled images,
 including inherited OS packages and modules embedded in the TLS binary.
+
+## 10. A hands-on study sequence
+
+Work through these in a disposable checkout or demo workspace. Start with
+the [documentation index](docs/INDEX.md). Take notes on the requests and
+tables before changing code.
+
+| Lesson | Start in the code | Exercise or debugging task |
+| --- | --- | --- |
+| HTTP and the UI | `frontend/src/api.ts`, `Workspace.tsx`, `backend/api/v1/health.py` | Watch sign-in and forecast requests in the browser network panel. Follow the proxy and note how health and readiness differ. |
+| PostgreSQL and permissions | `backend/models.py`, `deploy/db_roles.py`, `backend/recommendations.py` | Draw the transactions for submit and approve. Identify what writes together and which role owns each database operation. |
+| Data engineering | `jobs/synthetic.py` (`seed`), `jobs/ingest.py`, `backend/data_integrity.py` | Compare the synthetic and M5 schemas. On a throwaway copy, alter Parquet and identify which integrity boundary rejects it. |
+| Temporal evaluation | `jobs/advanced.py` (`compare`), `advanced_features.py` (`features`, `direct`) | Sketch the dates for one 28-day target. Identify the last legal training label and predict what happens if one future value is changed. |
+| Metrics and uncertainty | `jobs/advanced_metrics.py` (`evaluate`, `conformal_width`) | Compute MAE, WAPE and one interval hit rate by hand for a tiny sparse example. Repeat with an all-zero actual series. |
+| Inventory math | `backend/inventory.py`, `backend/multi_period.py` | Write a seven-day ledger of receipts, demand and end-of-day stock. Compare timing and costs for two policies with identical order quantity. |
+| Publication and observability | `jobs/publish.py`, `jobs/registry.py` (`register`, `activate`), `backend/metrics.py` | Follow a published run to its API response and compare a retry with a new run. Locate the telemetry that proves publication happened. |
+
+### Debugging prompts
+
+- When the chart shows no forecast bars, compare the API dates and values.
+  Determine whether the forecast is complete and zero, or whether data is
+  missing. Then find the frontend branch responsible for the state.
+- When approval fails, separate role, origin, validation and transaction
+  errors. Use the API response and an isolated audit query before trying
+  another request.
+- When CI is red, identify the failed step and distinguish a regression
+  from an unresolved gate. Correlate the scanned image and package before
+  proposing an update.
+
+### Interview questions
+
+1. Why keep batch fitting out of FastAPI, and what operational complexity does that add?
+2. Why separate tuning, model selection, calibration and evaluation? What is the cost of reusing a historical benchmark?
+3. How can a model achieve nominal interval coverage and still be a weak forecast?
+4. What database guarantees prevent two managers from recording different terminal decisions?
+5. Why is deterministic stockout sensitivity different from a probability of stockout?
+6. When is a model-registry rollback safe, and what remains immutable after it?

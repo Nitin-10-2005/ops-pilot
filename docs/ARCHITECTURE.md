@@ -3,6 +3,7 @@
 ```mermaid
 flowchart LR
     Browser["Browser · React / TypeScript"] --> Edge["Optional TLS edge · Caddy"]
+    Browser --> Web
     Edge --> Web["Nginx · same-origin /api"]
     Browser -. "local development" .-> Vite["Vite proxy"]
     Web --> API["FastAPI modular monolith"]
@@ -53,35 +54,12 @@ rebuild for patched Go modules. CI scans the effective release images
 separately from the source publication check. See the
 [release evidence](../RELEASE_AUDIT.md) for the open deployment gate.
 
-## Database schema
+The [database guide](DATABASE.md) shows the ER diagram and durability rules.
 
-```mermaid
-erDiagram
-    DATASETS ||--o{ SERIES : contains
-    DATASETS ||--o{ MODEL_RUNS : evaluates
-    MODEL_RUNS ||--o{ FORECAST_POINTS : publishes
-    SERIES ||--o{ FORECAST_POINTS : identifies
-    MODEL_RUNS ||--o{ MODEL_ACTIVATIONS : activates
-    ACCOUNTS ||--o{ LOGIN_SESSIONS : owns
-    ACCOUNTS ||--o| LOGIN_LIMITS : throttles
-    ACCOUNTS ||--o{ SAVED_SCENARIOS : saves
-    ACCOUNTS ||--o{ RECOMMENDATIONS : submits
-    MODEL_RUNS ||--o{ SAVED_SCENARIOS : anchors
-    MODEL_RUNS ||--o{ RECOMMENDATIONS : anchors
-    SERIES ||--o{ SAVED_SCENARIOS : references
-    SERIES ||--o{ RECOMMENDATIONS : references
-    RECOMMENDATIONS ||--o{ AUDIT_EVENTS : has
-    ACCOUNTS ||--o{ AUDIT_EVENTS : acts
-```
+## Technology decisions and trade-offs
 
-| Table | Keys and invariants |
-| --- | --- |
-| `datasets`, `series` | Dataset fingerprint and JSONB provenance, with composite series key `(dataset_id, id)`. The Parquet holds the observations. |
-| `model_runs`, `forecast_points` | Run UUID and immutable manifest. Point key `(run_id, model, series_id, target_date)`. Composite foreign keys prevent cross-dataset pairing. Unit values are finite and nonnegative. Interval bounds are both absent or ordered around the point. |
-| `model_activations` | Model-run/dataset foreign key, action and MLflow version. Latest activation is the serving preference for a dataset. |
-| `accounts`, `login_sessions`, `login_limits` | Unique email, role and salted hash. Sessions store token digests and expiry. Login attempts have a per-account database window. |
-| `saved_scenarios`, `recommendations` | Client UUID provides idempotency. Author, original run, series and model link the JSONB assumptions and results to the historical decision context. |
-| `audit_events` | Actor, decision, timestamp and reason. A partial unique index allows only one terminal decision per recommendation. The API can insert audit rows but cannot change or delete them. |
-
-See [SQLAlchemy models](../backend/models.py) and [Alembic revisions](../backend/migrations/versions/).
-Database roles are provisioned by [db_roles.py](../deploy/db_roles.py).
+- React and TypeScript keep the interactive decision workspace modular. Vite handles local development and builds, while Nginx serves compiled files and preserves same-origin sessions.
+- FastAPI keeps authenticated reads and decisions in one deployable API. PostgreSQL and SQLAlchemy give decisions transactional persistence. Alembic makes schema changes reviewable. Offline jobs isolate CPU and memory demand, at the cost of batch freshness.
+- DuckDB and Parquet suit local columnar scans. Keeping observed files apart from the serving database makes backup and checksum coordination operational requirements.
+- MLflow records experiment evidence without becoming the serving control plane. The local SQLite store is simple to reproduce and has single-host limits.
+- Prometheus and Grafana show service behavior without exposing the scrape endpoint through Nginx. Published model diagnostics use historical labels.

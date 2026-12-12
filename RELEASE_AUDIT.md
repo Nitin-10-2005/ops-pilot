@@ -15,8 +15,8 @@ blocked by the strict container vulnerability gate.
 | Application, PostgreSQL and pipeline observability | **Verified** | Prometheus scraped the API and infrastructure targets. Database collector reported a successful connection and one published synthetic run. Grafana provisioned 12 panels. HTTP route and successful pipeline event logs were checked. |
 | Migration, backup, restore and HTTPS | **Verified locally** | Alembic checks passed. A logical restore retained 1,344 forecast points, one saved scenario, one approved recommendation and both audit events. Replayed the restored forecast and checked the local CA chain and Secure host-only cookie. With PostgreSQL stopped, liveness returned 200 and readiness returned 503. Readiness returned 200 after recovery. |
 | Independent demo and M5 separation | **Verified locally** | Fresh isolated volumes, one independent dataset with 16 item–store series and 6,720 observations, then 1,344 forecasts. A database constraint rejected a deliberately foreign dataset. The serving image contained no Parquet, model weight or CSV files, and the data volume was read-only. |
-| Code publication preparation | **Verified locally** | Source-only build context, Git path check, redacted Gitleaks scan and two synthetic-only screenshots. Private data and experiment details are ignored. M5 redistribution rights remain unverified. |
-| Dependency reproducibility and automated gates | **Partially implemented** | npm lock and audit, Python constraints and dependency checks, digested base images, explicitly pinned OS upgrades, and pinned CI actions. API, web, demo, PostgreSQL, edge and optional advanced targets built on ARM64. Hosted Linux checks and rebuild against future package mirrors remain unverified. |
+| Code publication preparation | **Verified locally** | Source-only build context, Git path check, redacted Gitleaks scan and synthetic-only release screenshots. Private data and experiment details are ignored. M5 redistribution rights remain unverified. |
+| Dependency reproducibility and automated gates | **Partially implemented** | npm lock and audit, Python constraints and dependency checks, digested base images, explicitly pinned OS upgrades, and pinned CI actions. API, web, demo, PostgreSQL, edge and optional advanced targets built on ARM64. Hosted Linux functional checks passed. Rebuild against future package mirrors remains unverified. |
 | Production configuration and affordable hosting | **Partially implemented** | Standalone Compose and TLS edge, no default accounts, unique required DB credentials, recovery procedure and provider options. Cloud DNS, public ACME, sustained load, off-host backup protection and edge client-address throttling remain unverified. |
 | Additional model families and live data | **Deferred** | Additional model breadth would not close the known evidence gaps. A fresh later evaluation period is needed for claims about current performance. |
 | Public deployment and M5 redistribution | **Blocked** | The release gate fails on API, synthetic seed worker and HTTPS edge findings. M5 permission remains unverified. Deployment and purchases require separate approval. |
@@ -77,7 +77,9 @@ public demo image set.
 - Idle snapshot at local development load used approximately 86 MiB API,
   9 MiB web, 39 MiB database, 23 MiB Prometheus and 108 MiB Grafana memory.
   This is not a load test. Versions and limits are documented in
-  [the runbook](deploy/README.md).
+  [the runbook](docs/DEPLOYMENT.md).
 
 External exposure requires a passing hosted security gate, a new scan
 with zero high or critical findings, and authorized staging verification.
+
+Both [hosted main](https://github.com/Nitin-10-2005/opspilot/actions/runs/48782215275) and [hosted tag](https://github.com/Nitin-10-2005/opspilot/actions/runs/48783778369) runs passed the functional checks and failed only at Trivy, with the same counts as the table above. The later [portfolio gallery](docs/SHOWCASE.md) contains independent synthetic captures.

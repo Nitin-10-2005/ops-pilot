@@ -36,3 +36,44 @@ models publish 1,344 forecast points. The demo is a workflow illustration.
 
 See [advanced pipeline](../jobs/advanced.py), [metrics](../jobs/advanced_metrics.py),
 [GRU](../jobs/gru.py) and [registry](../jobs/registry.py).
+
+## Independent showcase benchmark
+
+This measured December 12, 2026 run uses the tagged application and a
+disposable synthetic workspace. It retains the generator's 420 days ×
+16 series and adds only synthetic schema fields for the advanced learner
+(constant unit price and no named events). It uses the smoke computation
+budget, three Optuna trials, seed 42 and 28 target days. Each reporting
+window includes 448 item-day observations. The advanced pipeline labels
+the report for January 27 to February 23, 2025 as a reused historical
+benchmark. Its separate full-history refit published 2,240 forecast
+points and registered its bundle as MLflow version 1. No promotion was
+performed for the gallery.
+
+| Advanced model | Mean selection MAE | Historical MAE | RMSE | WAPE | 80% interval coverage | Mean interval width |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Seasonal naive | 1.818 | 1.801 | 2.450 | 57.68% | 87.50% | 5.460 |
+| TSB | 1.460 | 1.448 | 1.971 | 46.38% | 83.26% | 4.463 |
+| LightGBM Poisson | 1.476 | 1.472 | 1.934 | 47.13% | 83.93% | 4.627 |
+| XGBoost Poisson | 1.480 | 1.466 | 1.930 | 46.95% | 84.82% | 4.576 |
+| PyTorch GRU | 3.113 | 3.062 | 4.014 | 98.05% | 83.71% | 5.586 |
+
+TSB was selected by validation MAE. XGBoost had the lowest historical
+RMSE, while GRU underpredicted by 3.026 units/day on average. Coverage
+can look acceptable even with poor point forecasts and wider bounds.
+Constant prices make bottom-level revenue weighting a proxy for
+synthetic volume. These results cannot establish real retail accuracy.
+
+| Default demo baseline | Mean validation MAE | Historical MAE | WAPE |
+| --- | ---: | ---: | ---: |
+| Seasonal naive | 1.795 | 1.801 | 57.68% |
+| LightGBM L1 | 1.291 | 1.293 | 41.40% |
+| PyTorch feed-forward | 1.416 | 1.333 | 42.69% |
+
+The default demo uses four validation windows and has no interval
+calibration. Its model definitions, hyperparameters and fold design
+differ from the advanced run. The two tables should be interpreted
+separately. Their sales are generated. Their forecasts are model output.
+Inventory performance and approvals are simulated decisions.
+
+[Pipeline and fold design](ML_PIPELINE.md) · [Actual screenshots](SHOWCASE.md)

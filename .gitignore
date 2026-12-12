@@ -23,10 +23,14 @@ frontend/test-results/
 *.pt
 *.ubj
 *.npz
+lightgbm.txt
 *.dump
 *.sqlite
+*.sqlite-*
 *.sqlite3
+*.sqlite3-*
 *.db
+*.db-*
 *.pem
 *.key
 sales_train_*.csv
